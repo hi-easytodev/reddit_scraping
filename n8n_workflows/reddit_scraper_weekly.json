@@ -1,0 +1,334 @@
+{
+  "name": "Reddit Scraper - Weekly Schedule",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1"
+            }
+          ]
+        }
+      },
+      "name": "Schedule Trigger - Every Monday 9AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        250,
+        300
+      ],
+      "id": "schedule-trigger-1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://reddit-scraper:5000/api/scrape",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "time_filter",
+              "value": "week"
+            },
+            {
+              "name": "force_full_scrape",
+              "value": false
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "name": "Start Reddit Scraping",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        470,
+        300
+      ],
+      "id": "http-request-start"
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "job_id",
+              "value": "={{ $json.job_id }}"
+            },
+            {
+              "name": "status",
+              "value": "={{ $json.status }}"
+            },
+            {
+              "name": "estimated_duration",
+              "value": "={{ $json.estimated_duration }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Extract Job Info",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [
+        690,
+        300
+      ],
+      "id": "set-job-info"
+    },
+    {
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "name": "Wait 60s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        910,
+        300
+      ],
+      "webhookId": "wait-webhook-1",
+      "id": "wait-node"
+    },
+    {
+      "parameters": {
+        "url": "=http://reddit-scraper:5000/api/scrape/status/{{ $json.job_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "name": "Check Job Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1130,
+        300
+      ],
+      "id": "http-check-status"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equals",
+              "value2": "completed"
+            }
+          ]
+        }
+      },
+      "name": "If Completed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        300
+      ],
+      "id": "if-completed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equals",
+              "value2": "failed"
+            }
+          ]
+        }
+      },
+      "name": "If Failed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        500
+      ],
+      "id": "if-failed"
+    },
+    {
+      "parameters": {
+        "authentication": "none",
+        "content": "=✅ Reddit Scraping Completed!\n\nJob ID: {{ $json.job_id }}\nPosts Collected: {{ $json.posts_collected }}\nTime: {{ $json.end_time }}\n\nTotal Inserted: {{ $json.result.total_inserted }}\nTotal Failed: {{ $json.result.total_failed }}",
+        "options": {}
+      },
+      "name": "Send Success Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        1570,
+        200
+      ],
+      "id": "slack-success",
+      "notes": "Configure with your Slack webhook URL"
+    },
+    {
+      "parameters": {
+        "authentication": "none",
+        "content": "=❌ Reddit Scraping Failed!\n\nJob ID: {{ $json.job_id }}\nError: {{ $json.error }}\nTime: {{ $json.end_time }}",
+        "options": {}
+      },
+      "name": "Send Error Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        1570,
+        500
+      ],
+      "id": "slack-error",
+      "notes": "Configure with your Slack webhook URL"
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "name": "Wait 30s More",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1130,
+        500
+      ],
+      "webhookId": "wait-webhook-2",
+      "id": "wait-retry"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger - Every Monday 9AM": {
+      "main": [
+        [
+          {
+            "node": "Start Reddit Scraping",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Reddit Scraping": {
+      "main": [
+        [
+          {
+            "node": "Extract Job Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Job Info": {
+      "main": [
+        [
+          {
+            "node": "Wait 60s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 60s": {
+      "main": [
+        [
+          {
+            "node": "Check Job Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Job Status": {
+      "main": [
+        [
+          {
+            "node": "If Completed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Completed": {
+      "main": [
+        [
+          {
+            "node": "Send Success Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 30s More",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Failed": {
+      "main": [
+        [
+          {
+            "node": "Send Error Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 30s More": {
+      "main": [
+        [
+          {
+            "node": "Check Job Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "reddit",
+      "id": "reddit-tag"
+    },
+    {
+      "name": "scraping",
+      "id": "scraping-tag"
+    }
+  ],
+  "meta": {
+    "instanceId": "reddit-scraper-workflow"
+  }
+}
