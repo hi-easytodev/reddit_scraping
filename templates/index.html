@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Reddit Scraper{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h2>Quick Start Scraping</h2>
+    <form id="scrapeForm">
+        <label for="subreddits">Subreddits (comma-separated, leave empty for all configured)</label>
+        <input type="text" id="subreddits" placeholder="e.g., tax, smallbusiness, Entrepreneur">
+
+        <label for="timeFilter">Time Filter</label>
+        <select id="timeFilter">
+            <option value="day">Last Day</option>
+            <option value="week" selected>Last Week</option>
+            <option value="month">Last Month</option>
+            <option value="year">Last Year</option>
+            <option value="all">All Time</option>
+        </select>
+
+        <label>
+            <input type="checkbox" id="forceFullScrape" style="width: auto; margin-right: 8px;">
+            Force full scrape (ignore last scrape date)
+        </label>
+
+        <button type="submit" class="btn">Start Scraping</button>
+    </form>
+
+    <div id="jobStatus" style="display: none; margin-top: 20px;"></div>
+</div>
+
+<div class="card">
+    <h2>Recent Jobs</h2>
+    <div id="jobsList">
+        <p style="color: #6c757d;">Loading jobs...</p>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Subreddit Statistics</h2>
+    <div id="statsContainer">
+        <p style="color: #6c757d;">Click "Load Statistics" to view data</p>
+        <button onclick="loadStats()" class="btn btn-secondary">Load Statistics</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const API_KEY = localStorage.getItem('reddit_scraper_api_key') || '';
+
+// Check if API key is set
+if (!API_KEY) {
+    const key = prompt('Please enter your API key:');
+    if (key) {
+        localStorage.setItem('reddit_scraper_api_key', key);
+        location.reload();
+    }
+}
+
+// Handle scrape form submission
+document.getElementById('scrapeForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const subreddits = document.getElementById('subreddits').value
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
+
+    const timeFilter = document.getElementById('timeFilter').value;
+    const forceFullScrape = document.getElementById('forceFullScrape').checked;
+
+    const payload = {
+        time_filter: timeFilter,
+        force_full_scrape: forceFullScrape
+    };
+
+    if (subreddits.length > 0) {
+        payload.subreddits = subreddits;
+    }
+
+    try {
+        const response = await fetch('/api/scrape', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-API-Key': API_KEY
+            },
+            body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            showJobStatus(data.job_id);
+            loadJobs();
+        } else {
+            alert('Error: ' + (data.message || data.error));
+        }
+    } catch (error) {
+        alert('Failed to start scraping: ' + error.message);
+    }
+});
+
+// Show job status and poll for updates
+async function showJobStatus(jobId) {
+    const statusDiv = document.getElementById('jobStatus');
+    statusDiv.style.display = 'block';
+    statusDiv.innerHTML = `
+        <div class="alert alert-info">
+            <strong>Job Started!</strong> ID: ${jobId}<br>
+            Status: <span id="currentStatus">Loading...</span>
+        </div>
+        <div id="jobDetails"></div>
+    `;
+
+    // Poll for status
+    const pollInterval = setInterval(async () => {
+        try {
+            const response = await fetch(`/api/scrape/status/${jobId}`);
+            const data = await response.json();
+
+            document.getElementById('currentStatus').textContent = data.status.toUpperCase();
+
+            if (data.status === 'completed') {
+                clearInterval(pollInterval);
+                statusDiv.innerHTML = `
+                    <div class="alert alert-success">
+                        <strong>Job Completed!</strong><br>
+                        Posts collected: ${data.posts_collected}<br>
+                        Duration: ${calculateDuration(data.created_at, data.end_time)}
+                    </div>
+                `;
+                loadJobs();
+            } else if (data.status === 'failed') {
+                clearInterval(pollInterval);
+                statusDiv.innerHTML = `
+                    <div class="alert alert-error">
+                        <strong>Job Failed!</strong><br>
+                        Error: ${data.error || 'Unknown error'}
+                    </div>
+                `;
+                loadJobs();
+            }
+        } catch (error) {
+            console.error('Failed to fetch job status:', error);
+        }
+    }, 3000); // Poll every 3 seconds
+}
+
+// Load recent jobs
+async function loadJobs() {
+    try {
+        const response = await fetch('/api/scrape/jobs', {
+            headers: {
+                'X-API-Key': API_KEY
+            }
+        });
+        const data = await response.json();
+
+        const jobsList = document.getElementById('jobsList');
+
+        if (data.jobs && data.jobs.length > 0) {
+            const recentJobs = data.jobs.slice(-10).reverse();
+            jobsList.innerHTML = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Job ID</th>
+                            <th>Status</th>
+                            <th>Subreddits</th>
+                            <th>Posts</th>
+                            <th>Created</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${recentJobs.map(job => `
+                            <tr>
+                                <td><code>${job.job_id.slice(0, 8)}...</code></td>
+                                <td><span class="status-badge status-${job.status}">${job.status}</span></td>
+                                <td>${Array.isArray(job.subreddits) ? job.subreddits.join(', ') : job.subreddits}</td>
+                                <td>${job.posts_collected || 0}</td>
+                                <td>${new Date(job.created_at).toLocaleString()}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        } else {
+            jobsList.innerHTML = '<p style="color: #6c757d;">No jobs yet</p>';
+        }
+    } catch (error) {
+        console.error('Failed to load jobs:', error);
+    }
+}
+
+// Load subreddit statistics
+async function loadStats() {
+    const statsContainer = document.getElementById('statsContainer');
+    statsContainer.innerHTML = '<p style="color: #6c757d;">Loading statistics...</p>';
+
+    const subreddits = ['tax', 'taxpros', 'smallbusiness', 'Entrepreneur', 'freelance', 'personalfinance'];
+
+    try {
+        const statsPromises = subreddits.map(sub =>
+            fetch(`/api/stats/${sub}`).then(r => r.json())
+        );
+
+        const stats = await Promise.all(statsPromises);
+
+        statsContainer.innerHTML = `
+            <table>
+                <thead>
+                    <tr>
+                        <th>Subreddit</th>
+                        <th>Total Posts</th>
+                        <th>Expert Posts</th>
+                        <th>Expert %</th>
+                        <th>Date Range</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${stats.map(s => `
+                        <tr>
+                            <td><strong>r/${s.subreddit}</strong></td>
+                            <td>${s.total_posts || 0}</td>
+                            <td>${s.expert_posts || 0}</td>
+                            <td>${s.expert_percentage || 0}%</td>
+                            <td style="font-size: 12px;">
+                                ${s.oldest_post_date ? new Date(s.oldest_post_date).toLocaleDateString() : 'N/A'}
+                                -
+                                ${s.newest_post_date ? new Date(s.newest_post_date).toLocaleDateString() : 'N/A'}
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        `;
+    } catch (error) {
+        statsContainer.innerHTML = `<p style="color: #dc3545;">Failed to load statistics: ${error.message}</p>`;
+    }
+}
+
+function calculateDuration(start, end) {
+    const startTime = new Date(start);
+    const endTime = new Date(end);
+    const durationMs = endTime - startTime;
+    const minutes = Math.floor(durationMs / 60000);
+    const seconds = Math.floor((durationMs % 60000) / 1000);
+    return `${minutes}m ${seconds}s`;
+}
+
+// Load jobs on page load
+loadJobs();
+
+// Auto-refresh jobs every 30 seconds
+setInterval(loadJobs, 30000);
+</script>
+{% endblock %}

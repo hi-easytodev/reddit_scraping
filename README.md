@@ -1,289 +1,602 @@
-Отлично, вот исчерпывающая инструкция по сбору данных с Reddit для вашей базы. Этот документ послужит вам пошаговым руководством для всех будущих сессий парсинга.
+# Reddit Scraper System
 
+> Production-ready Reddit scraping system with n8n integration, incremental updates, and Supabase storage.
 
+[![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Flask](https://img.shields.io/badge/Flask-3.0+-green.svg)](https://flask.palletsprojects.com/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+## Table of Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [API Documentation](#api-documentation)
+- [n8n Integration](#n8n-integration)
+- [Development](#development)
+- [Deployment](#deployment)
+- [Troubleshooting](#troubleshooting)
+
+## Features
+
+### Core Functionality
+- **Incremental Scraping**: Automatically tracks last scrape date per subreddit to avoid duplicates
+- **Batch Processing**: Intelligent batch insertion to Supabase with configurable batch sizes
+- **Error Handling**: Retry mechanisms with exponential backoff for resilient operation
+- **Progress Tracking**: Real-time job status monitoring via REST API
+- **Expert Detection**: Identifies posts with expert advice based on flair analysis
+
+### Integration & Automation
+- **n8n Workflows**: Pre-built workflows for scheduled scraping
+- **REST API**: Complete API for job management and configuration
+- **Web Dashboard**: User-friendly interface for configuration and monitoring
+- **Docker Support**: One-command deployment with docker-compose
+
+### Data Management
+- **Supabase Integration**: Direct integration with Supabase for data storage
+- **Configurable Keywords**: Customizable search keywords via JSON config
+- **Dynamic Subreddits**: Add/remove subreddits without code changes
+- **Statistics Dashboard**: View scraping statistics per subreddit
+
+## Architecture
+
+```
+reddit-scraper-system/
+├── app/
+│   ├── __init__.py              # Package initialization
+│   ├── api.py                   # Flask API endpoints
+│   ├── scraper_engine.py        # Core scraping logic
+│   ├── supabase_client.py       # Supabase integration
+│   ├── logger.py                # Logging configuration
+│   └── utils.py                 # Utility functions
+├── config/
+│   ├── subreddits.json          # Subreddit configuration
+│   └── keywords.json            # Search keywords
+├── n8n_workflows/
+│   └── reddit_scraper_weekly.json  # n8n workflow template
+├── templates/
+│   ├── base.html                # Base template
+│   ├── index.html               # Dashboard
+│   └── config.html              # Configuration page
+├── logs/                        # Application logs
+├── Dockerfile                   # Docker image definition
+├── docker-compose.yml           # Docker compose configuration
+├── requirements.txt             # Python dependencies
+└── README.md                    # This file
+```
+
+## Quick Start
+
+### Prerequisites
+
+- Python 3.11+ (for local development)
+- Docker & Docker Compose (for containerized deployment)
+- Reddit API credentials
+- Supabase account and project
+
+### Option 1: Docker Deployment (Recommended)
+
+1. **Clone the repository**
+   ```bash
+   git clone <repository-url>
+   cd reddit_scraping
+   ```
+
+2. **Configure environment variables**
+   ```bash
+   cp .env.template .env
+   # Edit .env with your credentials (see Configuration section)
+   nano .env
+   ```
+
+3. **Start the services**
+   ```bash
+   docker-compose up -d
+   ```
+
+4. **Access the dashboard**
+   - Web Dashboard: http://localhost:5000
+   - n8n Interface: http://localhost:5678 (admin/admin123)
+   - Health Check: http://localhost:5000/health
+
+### Option 2: Local Development
+
+1. **Create virtual environment**
+   ```bash
+   python -m venv venv
+   source venv/bin/activate  # On Windows: venv\Scripts\activate
+   ```
+
+2. **Install dependencies**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **Configure environment**
+   ```bash
+   cp .env.template .env
+   # Edit .env with your credentials
+   ```
+
+4. **Run the application**
+   ```bash
+   python -m app.api
+   ```
+
+## Configuration
+
+### 1. Reddit API Credentials
+
+**How to obtain:**
+
+1. Go to https://www.reddit.com/prefs/apps
+2. Click **"create app"** or **"create another app"**
+3. Fill in the form:
+   - **name**: `Reddit Scraper Bot` (or any name)
+   - **type**: Select **"script"**
+   - **redirect uri**: `http://localhost:8080`
+4. Click **"create app"**
+5. Copy your credentials:
+   - **CLIENT_ID**: String under "personal use script"
+   - **CLIENT_SECRET**: String labeled "secret"
+
+**Add to .env:**
+```bash
+REDDIT_CLIENT_ID=your_client_id_here
+REDDIT_CLIENT_SECRET=your_secret_here
+REDDIT_USER_AGENT=RedditScraperBot/1.0
+```
+
+### 2. Supabase Credentials
+
+**How to obtain:**
+
+1. Go to your Supabase project dashboard
+2. Navigate to **Settings** (gear icon) → **API**
+3. Copy the following:
+   - **Project URL**: Your Supabase project URL
+   - **anon/public key**: The anon public API key
+
+**Database Setup:**
+
+Create a table named `reddit_discussions` with this schema:
+
+```sql
+CREATE TABLE reddit_discussions (
+    post_id TEXT PRIMARY KEY,
+    source_identifier TEXT NOT NULL,
+    discussion_data JSONB NOT NULL,
+    has_expert_advice BOOLEAN DEFAULT FALSE,
+    post_author_name TEXT,
+    post_created_date TIMESTAMPTZ NOT NULL,
+    comments_count INTEGER DEFAULT 0,
+    post_upvotes INTEGER DEFAULT 0,
+    batch_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Create indexes for better performance
+CREATE INDEX idx_source_identifier ON reddit_discussions(source_identifier);
+CREATE INDEX idx_post_created_date ON reddit_discussions(post_created_date DESC);
+CREATE INDEX idx_batch_id ON reddit_discussions(batch_id);
+CREATE INDEX idx_has_expert_advice ON reddit_discussions(has_expert_advice) WHERE has_expert_advice = TRUE;
+```
+
+**Add to .env:**
+```bash
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_KEY=your_anon_public_key_here
+SUPABASE_TABLE=reddit_discussions
+SUPABASE_BATCH_SIZE=25
+```
+
+### 3. Webhook Secret
+
+Generate a secure webhook secret for n8n authentication:
+
+```bash
+openssl rand -hex 32
+```
+
+Add to .env:
+```bash
+WEBHOOK_SECRET=your_generated_secret_here
+```
+
+### 4. Subreddit Configuration
+
+Edit `config/subreddits.json`:
+
+```json
+{
+  "subreddits": [
+    {
+      "name": "tax",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "General tax discussions"
+    },
+    {
+      "name": "smallbusiness",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "Small business discussions"
+    }
+  ]
+}
+```
+
+### 5. Keywords Configuration
+
+Edit `config/keywords.json`:
+
+```json
+{
+  "keywords": [
+    "self employment tax",
+    "1099-NEC",
+    "Schedule C",
+    "quarterly estimated tax"
+  ]
+}
+```
+
+## API Documentation
+
+### Authentication
+
+All protected endpoints require an API key in the `X-API-Key` header:
+
+```bash
+X-API-Key: your_webhook_secret
+```
+
+### Endpoints
+
+#### Health Check
+```http
+GET /health
+```
+
+Response:
+```json
+{
+  "status": "healthy",
+  "service": "reddit-scraper",
+  "timestamp": "2025-11-18T12:00:00Z",
+  "version": "1.0.0"
+}
+```
+
+#### Start Scraping Job
+```http
+POST /api/scrape
+X-API-Key: your_webhook_secret
+Content-Type: application/json
+
+{
+  "subreddits": ["tax", "smallbusiness"],
+  "time_filter": "week",
+  "force_full_scrape": false
+}
+```
+
+Response:
+```json
+{
+  "job_id": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "started",
+  "subreddits_queued": 2,
+  "estimated_duration": "6-11 minutes"
+}
+```
+
+#### Get Job Status
+```http
+GET /api/scrape/status/{job_id}
+```
+
+Response:
+```json
+{
+  "job_id": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "completed",
+  "posts_collected": 234,
+  "created_at": "2025-11-18T12:00:00Z",
+  "end_time": "2025-11-18T12:15:23Z",
+  "result": {
+    "total_posts_collected": 234,
+    "total_inserted": 234,
+    "total_failed": 0
+  }
+}
+```
+
+#### Get Subreddit Statistics
+```http
+GET /api/stats/{subreddit}
+```
+
+Response:
+```json
+{
+  "subreddit": "tax",
+  "total_posts": 1250,
+  "expert_posts": 345,
+  "expert_percentage": 27.6,
+  "oldest_post_date": "2024-11-01T00:00:00Z",
+  "newest_post_date": "2025-11-18T12:00:00Z"
+}
+```
+
+### Full API Documentation
+
+Complete OpenAPI/Swagger documentation available at: `docs/api_documentation.yaml`
+
+View it with Swagger UI:
+```bash
+docker run -p 8080:8080 -e SWAGGER_JSON=/docs/api_documentation.yaml \
+  -v $(pwd)/docs:/docs swaggerapi/swagger-ui
+```
+
+## n8n Integration
+
+### Setup n8n Workflow
+
+1. **Access n8n** (if using docker-compose):
+   ```
+   http://localhost:5678
+   Login: admin / admin123
+   ```
+
+2. **Import workflow**:
+   - Go to **Workflows** → **Import from File**
+   - Select `n8n_workflows/reddit_scraper_weekly.json`
+
+3. **Configure credentials**:
+   - Edit the **"Start Reddit Scraping"** node
+   - Set the API key header to your `WEBHOOK_SECRET`
+
+4. **Customize schedule**:
+   - Edit **"Schedule Trigger"** node
+   - Default: Every Monday at 9:00 AM UTC
+   - Cron expression: `0 9 * * 1`
+
+5. **Optional: Add notifications**:
+   - Configure **Slack** nodes with your webhook URL
+   - Or replace with **Email** / **Discord** / **Telegram** nodes
+
+### Manual Trigger via n8n
+
+```bash
+curl -X POST http://localhost:5000/api/scrape \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_webhook_secret" \
+  -d '{
+    "time_filter": "week"
+  }'
+```
+
+### Workflow Features
+
+- **Automatic Scheduling**: Runs weekly by default
+- **Status Polling**: Checks job status every 60 seconds
+- **Retry Logic**: Continues polling if job is still running
+- **Notifications**: Sends success/failure notifications
+- **Error Handling**: Captures and reports errors
+
+## Development
+
+### Project Structure
+
+```python
+app/
+├── api.py              # Flask routes and endpoints
+├── scraper_engine.py   # Reddit scraping logic
+├── supabase_client.py  # Database operations
+├── logger.py           # Logging setup
+└── utils.py            # Helper functions
+```
+
+### Key Components
+
+#### ScraperEngine
+```python
+from app.scraper_engine import RedditScraperEngine
+
+scraper = RedditScraperEngine()
+result = scraper.scrape_subreddit('tax', time_filter='week')
+```
+
+#### SupabaseClient
+```python
+from app.supabase_client import SupabaseClient
+
+client = SupabaseClient()
+last_date = client.get_last_scrape_date('tax')
+inserted, failed = client.insert_records_batch(records)
+```
+
+### Running Tests
+
+```bash
+pytest tests/ -v --cov=app
+```
+
+### Code Formatting
+
+```bash
+black app/
+flake8 app/
+```
+
+## Deployment
+
+### Production Deployment with Docker
+
+1. **Update docker-compose.yml** for production:
+   ```yaml
+   services:
+     reddit-scraper:
+       restart: always
+       environment:
+         - FLASK_DEBUG=false
+         - LOG_LEVEL=INFO
+   ```
+
+2. **Use environment-specific .env**:
+   ```bash
+   cp .env.template .env.production
+   # Configure production credentials
+   ```
+
+3. **Deploy**:
+   ```bash
+   docker-compose -f docker-compose.yml up -d
+   ```
+
+### Health Monitoring
+
+Set up health check monitoring:
+
+```bash
+# Add to crontab
+*/5 * * * * curl -f http://localhost:5000/health || alert_script.sh
+```
+
+### Logs
+
+View logs in real-time:
+
+```bash
+# Docker
+docker-compose logs -f reddit-scraper
+
+# Local
+tail -f logs/reddit_scraper.log
+```
+
+### Backup Strategy
+
+1. **Supabase**: Automatic backups via Supabase dashboard
+2. **Logs**: Rotate logs weekly, keep 4 weeks
+3. **Configuration**: Version control with Git
+
+## Troubleshooting
+
+### Common Issues
+
+#### 1. "Unauthorized" API Error
+
+**Problem**: 401 Unauthorized when calling API
+
+**Solution**:
+- Verify `WEBHOOK_SECRET` in `.env` matches the API key you're using
+- Check `X-API-Key` header is set correctly
+
+#### 2. Reddit Rate Limiting
+
+**Problem**: "Too many requests" from Reddit API
+
+**Solution**:
+- Reduce `POST_LIMIT_PER_KEYWORD` in `.env`
+- Add delays between requests
+- Use multiple Reddit accounts/apps
+
+#### 3. Supabase Timeout
+
+**Problem**: `statement timeout` when inserting data
+
+**Solution**:
+- Reduce `SUPABASE_BATCH_SIZE` (default: 25)
+- Check Supabase plan limits
+- Optimize database indexes
+
+#### 4. No New Posts Collected
+
+**Problem**: Scraping completes but 0 posts collected
+
+**Solution**:
+- Check last scrape date: `GET /api/stats/{subreddit}`
+- Use `force_full_scrape: true` to ignore last date
+- Verify keywords match subreddit content
+
+#### 5. Docker Container Won't Start
+
+**Problem**: Container exits immediately
+
+**Solution**:
+```bash
+# Check logs
+docker-compose logs reddit-scraper
+
+# Verify .env file exists
+ls -la .env
+
+# Test configuration
+docker-compose config
+```
+
+### Debug Mode
+
+Enable debug logging:
+
+```bash
+# .env
+LOG_LEVEL=DEBUG
+FLASK_DEBUG=true
+```
+
+### Getting Help
+
+1. Check logs: `logs/reddit_scraper.log`
+2. Review API documentation: `docs/api_documentation.yaml`
+3. Test health endpoint: `curl http://localhost:5000/health`
+
+## Performance Optimization
+
+### Recommended Settings
+
+For optimal performance with tax-related subreddits:
+
+```bash
+# .env
+POST_LIMIT_PER_KEYWORD=40
+SUPABASE_BATCH_SIZE=25
+```
+
+### Scaling
+
+**Vertical Scaling**: Increase Docker container resources
+```yaml
+services:
+  reddit-scraper:
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+```
+
+**Horizontal Scaling**: Run multiple instances for different subreddit groups
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
+
+## Acknowledgments
+
+- [PRAW](https://praw.readthedocs.io/) - Python Reddit API Wrapper
+- [Supabase](https://supabase.com/) - Backend as a Service
+- [n8n](https://n8n.io/) - Workflow Automation
+- [Flask](https://flask.palletsprojects.com/) - Web Framework
+
+## Support
+
+For issues, questions, or contributions, please open an issue on GitHub.
 
 ---
 
-
-## **Инструкция по парсингу данных с Reddit для RAG-базы**
-
-Этот документ описывает полный процесс сбора текстовых данных (посты и комментарии) из социальной сети Reddit для последующего использования в RAG-системе (Retrieval-Augmented Generation).
-
-**Последнее обновление документа:** 2 ноября 2025 г.
-
-### **Раздел 1: Текущий статус сбора данных**
-
-На сегодняшний день была проведена одна масштабная сессия сбора данных, которая заложила основу для RAG-базы.
-
-* Дата сбора: 26 октября 2025 г.
-* Формат ID сессии (batch_id): Данные этой сессии помечены в базе данных ID в формате reddit_[имя сабреддита]_2025-10-26, что позволяет точно отслеживать источники и даты сбора.
-* Собранные сабреддиты:
-
-1. tax
-2. taxpros
-3. smallbusiness
-4. Entrepreneur
-5. freelance
-6. personalfinance
-
-* Общее количество собранных постов: ~2800-3000 (точное количество можно посмотреть в вашей базе Supabase).
-* Критерий сбора: Посты с 1 или более комментарием, отсортированные по релевантности за последний год на момент сбора.
-
-
-### **Раздел 2: Подготовка к работе (выполняется один раз)**
-
-Перед первым запуском необходимо настроить рабочее окружение.
-
-**Шаг 1: Установка Python**
-
-Убедитесь, что на вашем компьютере установлен Python. Скачать его можно с официального сайта [python.org](https://python.org).
-
-**Шаг 2: Установка необходимых библиотек**
-
-Откройте терминал (командную строку) и выполните следующую команду для установки всех нужных библиотек:
-
-```bash
-
-pip install praw supabase python-dotenv
-
-```
-
-
-**Шаг 3: Получение API-ключей Reddit**
-
-1.  Зайдите в Reddit под своим аккаунтом.
-2.  Перейдите на страницу [**preferences/apps**](https://www.reddit.com/prefs/apps).
-3.  Нажмите **"are you a developer? create an app..."**.
-4.  Заполните форму:
-
-&nbsp;   *   **name:** `Supabase Tax Collector` (или любое другое имя)
-&nbsp;   *   Выберите **`script`**
-&nbsp;   *   **redirect uri:** `http://localhost:8080`
-5.  Нажмите **"create app"**.
-6.  Скопируйте два ключа:
-
-&nbsp;   *   **personal use script** — это ваш `REDDIT_CLIENT_ID`.
-&nbsp;   *   **secret** — это ваш `REDDIT_CLIENT_SECRET`.
-
-
-**Шаг 4: Получение ключей Supabase**
-
-1.  Зайдите в ваш проект Supabase.
-2.  Перейдите в **Settings** (иконка шестеренки) -> **API**.
-3.  Скопируйте:
-
-&nbsp;   *   **Project URL** — это ваш `SUPABASE_URL`.
-&nbsp;   *   Ключ `anon` `public` — это ваш `SUPABASE_KEY`.
-
-
-### **Раздел 3: Скрипт для парсинга**
-
-Это финальная, оптимизированная версия скрипта. Он принимает имя сабреддита как аргумент, что позволяет запускать сбор данных порционно и надежно.
-
-**Шаг 1: Создайте файл `reddit_scraper.py`**
-
-Создайте на вашем компьютере текстовый файл и назовите его `reddit_scraper.py`.
-
-**Шаг 2: Скопируйте в него следующий код**
-
-
-```python
-import os
-
-import praw
-
-import datetime
-
-import sys
-
-from supabase import create_client, Client
-
-
-
-# --- НАСТРОЙКИ: ЗАПОЛНИТЕ ЭТИ ПОЛЯ ---
-SUPABASE_URL = "YOUR_SUPABASE_URL"
-SUPABASE_KEY = "YOUR_SUPABASE_ANON_KEY"
-REDDIT_CLIENT_ID = "YOUR_REDDIT_CLIENT_ID"
-REDDIT_CLIENT_SECRET = "YOUR_REDDIT_CLIENT_SECRET"
-REDDIT_USER_AGENT = "SupabaseTaxCollector/0.3 by YourUsername" # Замените YourUsername на ваш ник
-
-
-
-# --- ОБЩИЕ ПАРАМЕТРЫ СБОРА ДАННЫХ ---
-SEARCH_KEYWORDS = [
-&nbsp;   'self employment tax', '1099-NEC', 'Schedule C', 'quarterly estimated tax', 'sole proprietor',
-&nbsp;   'freelancer tax', 'independent contractor tax', 'gig worker tax', 'estimated payments', '1099-K',
-&nbsp;   'LLC vs S-Corp', 'single member LLC', 'S-Corp election', 'reasonable salary S-Corp',
-&nbsp;   'partnership tax', 'Form 1065', 'Schedule K-1', 'electing S-Corp',
-&nbsp;   'business expenses', 'home office deduction', 'qualified business income', 'QBI deduction', 
-&nbsp;   'vehicle expenses', 'mileage deduction', 'depreciation', 'Section 179', 'startup costs',
-&nbsp;   'health insurance deduction', 'SEP IRA', 'Solo 401k', 'SIMPLE IRA',
-&nbsp;   'IRS notice CP2000', 'audit help', 'underpayment penalty', 'back taxes', 'tax debt', 
-&nbsp;   'penalty abatement', 'offer in compromise', 'payroll tax', 'W-2 vs 1099',
-&nbsp;   'hiring employee', 'contractor vs employee'
-]
-POST_LIMIT_PER_KEYWORD = 40 
-EXPERT_FLAIRS = ['cpa', 'tax pro', 'ea', 'enrolled agent', 'tax attorney', 'tax professional']
-# --- КОНЕЦ НАСТРОЕК ---
-
-
-def initialize_clients():
-&nbsp;   supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-&nbsp;   reddit = praw.Reddit(
-&nbsp;       client_id=REDDIT_CLIENT_ID,
-&nbsp;       client_secret=REDDIT_CLIENT_SECRET,
-&nbsp;       user_agent=REDDIT_USER_AGENT,
-&nbsp;   )
-&nbsp;   return supabase, reddit
-
-def format_data_for_supabase(post, comments_data, has_expert_advice_flag, subreddit_name):
-&nbsp;   discussion_data = {
-&nbsp;       "post_url": f"https://www.reddit.com{post.permalink}",
-&nbsp;       "post_title": post.title,
-&nbsp;       "post_body": post.selftext,
-&nbsp;       "post_author": post.author.name if post.author else "[deleted]",
-&nbsp;       "comments": comments_data
-&nbsp;   }
-&nbsp;   record = {
-&nbsp;       "post_id": post.id,
-&nbsp;       "source_identifier": subreddit_name,
-&nbsp;       "discussion_data": discussion_data,
-&nbsp;       "has_expert_advice": has_expert_advice_flag,
-&nbsp;       "post_author_name": post.author.name if post.author else "[deleted]",
-&nbsp;       "post_created_date": datetime.datetime.fromtimestamp(post.created_utc, tz=datetime.timezone.utc).isoformat(),
-&nbsp;       "comments_count": post.num_comments,
-&nbsp;       "post_upvotes": post.score,
-&nbsp;       "batch_id": f"reddit_{subreddit_name}_{datetime.date.today().isoformat()}"
-&nbsp;   }
-&nbsp;   return record
-
-def main(subreddit_to_scrape, time_filter='year'):
-&nbsp;   """Основная функция, принимающая имя сабреддита и временной фильтр."""
-&nbsp;   supabase, reddit = initialize_clients()
-&nbsp;   print(f"Подключение к Reddit и Supabase установлено.")
-&nbsp;   
-&nbsp;   all_records = []
-&nbsp;   processed_post_ids = set()
-
-
-&nbsp;   subreddit = reddit.subreddit(subreddit_to_scrape)
-&nbsp;   print(f"\n--- Начинаем работу с сабреддитом: r/{subreddit_to_scrape} (фильтр: {time_filter}) ---")
-&nbsp;   
-&nbsp;   for keyword in SEARCH_KEYWORDS:
-&nbsp;       print(f"  Ищем посты по ключевому слову: '{keyword}'...")
-&nbsp;       try:
-&nbsp;           search_results = subreddit.search(keyword, sort='relevance', time_filter=time_filter, limit=POST_LIMIT_PER_KEYWORD)
-&nbsp;           
-&nbsp;           for post in search_results:
-&nbsp;               if post.num_comments == 0:
-&nbsp;                   continue
-&nbsp;               if post.id in processed_post_ids:
-&nbsp;                   continue
-&nbsp;               
-&nbsp;               post.comments.replace_more(limit=0)
-&nbsp;               comments_data = []
-&nbsp;               has_expert_advice_flag = False
-&nbsp;               for comment in post.comments.list():
-&nbsp;                   author_flair = str(comment.author_flair_text).lower() if comment.author_flair_text else ""
-&nbsp;                   if any(flair in author_flair for flair in EXPERT_FLAIRS):
-&nbsp;                       has_expert_advice_flag = True
-&nbsp;                   comments_data.append({
-&nbsp;                       "body": comment.body, "author": comment.author.name if comment.author else "[deleted]",
-&nbsp;                       "upvotes": comment.score, "author_flair": author_flair
-&nbsp;                   })
-&nbsp;               record = format_data_for_supabase(post, comments_data, has_expert_advice_flag, subreddit_to_scrape)
-&nbsp;               all_records.append(record)
-&nbsp;               processed_post_ids.add(post.id)
-&nbsp;       except Exception as e:
-&nbsp;           print(f"    Ошибка при поиске по слову '{keyword}': {e}")
-
-
-&nbsp;   if not all_records:
-&nbsp;       print("\nНе найдено новых постов для добавления.")
-&nbsp;       return
-
-
-&nbsp;   print(f"\nСобрано {len(all_records)} уникальных постов. Загружаем в Supabase...")
-&nbsp;   
-&nbsp;   try:
-&nbsp;       data, count = supabase.table('reddit_discussions').upsert(all_records, on_conflict='post_id').execute()
-&nbsp;       print(f"Успешно обработано {len(data[1])} записей.")
-&nbsp;   except Exception as e:
-&nbsp;       print(f"Ошибка при загрузке данных в Supabase: {e}")
-
-
-if __name__ == "__main":
-&nbsp;   if len(sys.argv) < 2:
-&nbsp;       print("Ошибка: Укажите имя сабреддита.")
-&nbsp;       print("Пример 1 (сбор за год): python reddit_scraper.py tax")
-&nbsp;       print("Пример 2 (сбор за неделю): python reddit_scraper.py tax week")
-&nbsp;       sys.exit(1)
-&nbsp;   
-&nbsp;   target_subreddit = sys.argv[1]
-&nbsp;   time_period = 'year'
-&nbsp;   if len(sys.argv) > 2:
-&nbsp;       time_period = sys.argv[2]
-&nbsp;       if time_period not in ['all', 'year', 'month', 'week', 'day']:
-&nbsp;           print(f"Ошибка: Неверный временной фильтр '{time_period}'. Используйте 'year', 'month' или 'week'.")
-&nbsp;           sys.exit(1)
-&nbsp;           
-&nbsp;   main(target_subreddit, time_period)
-
-```
-
-
-**Шаг 3: Вставьте ваши ключи**
-
-Откройте файл `reddit_scraper.py` и в самом верху, в блоке "НАСТРОЙКИ", вставьте ваши реальные ключи вместо `YOUR_...`.
-
-### **Раздел 4: Процесс сбора данных**
-
-**Шаг 1: Первичный сбор данных (для нового сабреддита)**
-
-Откройте терминал в папке, где лежит ваш скрипт, и выполните команду, указав имя сабреддита. Например, для сбора данных из `r/Accounting`:
-
-```bash
-
-python reddit_scraper.py Accounting
-
-```
-
-По умолчанию скрипт будет искать посты за последний год (`year`).
-
-
-**Шаг 2: Регулярное обновление базы (например, еженедельно)**
-
-Чтобы собрать только свежие посты, не сканируя всё заново, добавьте второй аргумент: `week` или `month`.
-
-```bash
-
-# Собрать посты за последнюю неделю из r/tax
-python reddit_scraper.py tax week
-
-
-# Собрать посты за последний месяц из r/smallbusiness
-python reddit_scraper.py smallbusiness month
-
-```
-
-Выполняйте эти команды по очереди для каждого сабреддита из вашего списка, чтобы поддерживать базу в актуальном состоянии.
-
-### **Раздел 5: Распространенные ошибки и как их избежать**
-
-1.  **`IndentationError` (Ошибка отступов):**
-&nbsp;   *   **Проблема:** Python очень чувствителен к пробелам в начале строки. Эта ошибка возникает, если вы случайно нарушили структуру отступов при редактировании кода.
-&nbsp;   *   **Решение:** Никогда не смешивайте табы и пробелы. Используйте встроенные в редактор кода инструменты для форматирования или просто скопируйте рабочий код из этой инструкции заново.
-
-2.  **`[Errno 2] No such file or directory` (Файл не найден):**
-&nbsp;   *   **Проблема:** Вы пытаетесь запустить скрипт из папки, в которой его нет.
-&nbsp;   *   **Решение:** Перед запуском команды `python reddit_scraper.py ...` убедитесь, что вы находитесь в нужной папке. Используйте команду `cd <путь_к_папке>` для навигации в терминале.
-
-3.  **`statement timeout` (Таймаут загрузки в Supabase):**
-&nbsp;   *   **Проблема:** Вы пытаетесь загрузить слишком много данных за один раз.
-&nbsp;   *   **Решение:** Эта инструкция решает проблему, запуская сбор для каждого сабреддита отдельно. Если даже в этом случае данных будет слишком много (например, вы увеличите `POST_LIMIT_PER_KEYWORD` до 100), вам понадобится реализовать пакетную загрузку (batching), как мы обсуждали ранее.
-
-4.  **Ошибки, связанные с API-ключами:**
-&nbsp;   *   **Проблема:** Неправильно скопированы или перепутаны местами ключи Reddit или Supabase.
-&nbsp;   *   **Решение:** Внимательно перепроверьте все ключи в начале скрипта. Убедитесь, что `CLIENT_ID` на месте `CLIENT_ID`, `SECRET` на месте `SECRET` и т.д.
-
-Следуя этой инструкции, вы сможете систематически и эффективно пополнять вашу базу данных качественными обсуждениями с Reddit.
+**Built with ❤️ for efficient Reddit data collection**

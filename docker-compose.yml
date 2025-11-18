@@ -1,0 +1,62 @@
+version: '3.8'
+
+services:
+  reddit-scraper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: reddit-scraper-api
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    environment:
+      - PORT=5000
+      - FLASK_DEBUG=false
+      - LOG_LEVEL=INFO
+    volumes:
+      # Mount logs for persistence
+      - ./logs:/app/logs
+      # Mount config for easy updates
+      - ./config:/app/config
+    restart: unless-stopped
+    networks:
+      - scraper-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Optional: n8n service for local testing
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: n8n-reddit-scraper
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=admin123
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - NODE_ENV=production
+      - WEBHOOK_URL=http://reddit-scraper:5000
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n_workflows:/workflows
+    restart: unless-stopped
+    networks:
+      - scraper-network
+    depends_on:
+      - reddit-scraper
+
+networks:
+  scraper-network:
+    driver: bridge
+
+volumes:
+  n8n_data:
+    driver: local

@@ -1,0 +1,81 @@
+{
+  "keywords": [
+    "self employment tax",
+    "1099-NEC",
+    "Schedule C",
+    "quarterly estimated tax",
+    "sole proprietor",
+    "freelancer tax",
+    "independent contractor tax",
+    "gig worker tax",
+    "estimated payments",
+    "1099-K",
+    "LLC vs S-Corp",
+    "single member LLC",
+    "S-Corp election",
+    "reasonable salary S-Corp",
+    "partnership tax",
+    "Form 1065",
+    "Schedule K-1",
+    "electing S-Corp",
+    "business expenses",
+    "home office deduction",
+    "qualified business income",
+    "QBI deduction",
+    "vehicle expenses",
+    "mileage deduction",
+    "depreciation",
+    "Section 179",
+    "startup costs",
+    "health insurance deduction",
+    "SEP IRA",
+    "Solo 401k",
+    "SIMPLE IRA",
+    "IRS notice CP2000",
+    "audit help",
+    "underpayment penalty",
+    "back taxes",
+    "tax debt",
+    "penalty abatement",
+    "offer in compromise",
+    "payroll tax",
+    "W-2 vs 1099",
+    "hiring employee",
+    "contractor vs employee"
+  ],
+  "categories": {
+    "self_employment": [
+      "self employment tax",
+      "1099-NEC",
+      "Schedule C",
+      "quarterly estimated tax",
+      "sole proprietor"
+    ],
+    "business_structure": [
+      "LLC vs S-Corp",
+      "single member LLC",
+      "S-Corp election",
+      "partnership tax"
+    ],
+    "deductions": [
+      "home office deduction",
+      "QBI deduction",
+      "vehicle expenses",
+      "mileage deduction",
+      "depreciation"
+    ],
+    "retirement": [
+      "SEP IRA",
+      "Solo 401k",
+      "SIMPLE IRA"
+    ],
+    "irs_issues": [
+      "IRS notice CP2000",
+      "audit help",
+      "underpayment penalty",
+      "back taxes",
+      "penalty abatement"
+    ]
+  },
+  "updated_at": "2025-11-18T00:00:00Z"
+}

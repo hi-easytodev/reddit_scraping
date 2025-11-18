@@ -1,0 +1,41 @@
+{
+  "subreddits": [
+    {
+      "name": "tax",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "General tax discussions"
+    },
+    {
+      "name": "taxpros",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "Professional tax practitioners"
+    },
+    {
+      "name": "smallbusiness",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "Small business discussions"
+    },
+    {
+      "name": "Entrepreneur",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "Entrepreneurship and startups"
+    },
+    {
+      "name": "freelance",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "Freelancing and independent work"
+    },
+    {
+      "name": "personalfinance",
+      "time_filter": "week",
+      "enabled": true,
+      "description": "Personal finance advice"
+    }
+  ],
+  "updated_at": "2025-11-18T00:00:00Z"
+}

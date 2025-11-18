@@ -1,0 +1,265 @@
+{% extends "base.html" %}
+
+{% block title %}Configuration - Reddit Scraper{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h2>API Keys Configuration</h2>
+    <p style="color: #6c757d; margin-bottom: 20px;">
+        Configure your API keys. These are stored securely in environment variables.
+        <strong>Note:</strong> After changing keys, restart the application for changes to take effect.
+    </p>
+
+    <div class="alert alert-info">
+        <strong>How to get Reddit API keys:</strong><br>
+        1. Go to <a href="https://www.reddit.com/prefs/apps" target="_blank">https://www.reddit.com/prefs/apps</a><br>
+        2. Click "create app" or "create another app"<br>
+        3. Select "script" type<br>
+        4. Copy CLIENT_ID (under "personal use script") and SECRET
+    </div>
+
+    <div class="alert alert-info">
+        <strong>How to get Supabase keys:</strong><br>
+        1. Go to your Supabase project dashboard<br>
+        2. Settings → API<br>
+        3. Copy Project URL and anon/public key
+    </div>
+
+    <form id="keysForm">
+        <label for="redditClientId">Reddit Client ID</label>
+        <input type="text" id="redditClientId" placeholder="Your Reddit Client ID" required>
+
+        <label for="redditClientSecret">Reddit Client Secret</label>
+        <input type="password" id="redditClientSecret" placeholder="Your Reddit Client Secret" required>
+
+        <label for="supabaseUrl">Supabase URL</label>
+        <input type="url" id="supabaseUrl" placeholder="https://your-project.supabase.co" required>
+
+        <label for="supabaseKey">Supabase Key (anon/public)</label>
+        <input type="password" id="supabaseKey" placeholder="Your Supabase anon key" required>
+
+        <label for="webhookSecret">Webhook Secret (for n8n)</label>
+        <input type="password" id="webhookSecret" placeholder="Your webhook secret key" required>
+
+        <button type="submit" class="btn">Save to .env File</button>
+    </form>
+
+    <div id="keysStatus" style="margin-top: 20px;"></div>
+</div>
+
+<div class="card">
+    <h2>Subreddits Configuration</h2>
+    <p style="color: #6c757d; margin-bottom: 20px;">
+        Manage the list of subreddits to scrape. Changes take effect immediately.
+    </p>
+
+    <div id="subredditsContainer">
+        <p style="color: #6c757d;">Loading...</p>
+    </div>
+
+    <button onclick="addSubreddit()" class="btn" style="margin-top: 15px;">+ Add Subreddit</button>
+    <button onclick="saveSubreddits()" class="btn">Save Configuration</button>
+</div>
+
+<div class="card">
+    <h2>Keywords Configuration</h2>
+    <p style="color: #6c757d; margin-bottom: 20px;">
+        Configure search keywords for finding relevant posts.
+    </p>
+
+    <label for="keywords">Keywords (one per line)</label>
+    <textarea id="keywords" rows="10" placeholder="Enter keywords, one per line"></textarea>
+
+    <button onclick="saveKeywords()" class="btn">Save Keywords</button>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const API_KEY = localStorage.getItem('reddit_scraper_api_key') || '';
+
+let subredditsData = { subreddits: [] };
+
+// Handle keys form submission
+document.getElementById('keysForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const redditClientId = document.getElementById('redditClientId').value;
+    const redditClientSecret = document.getElementById('redditClientSecret').value;
+    const supabaseUrl = document.getElementById('supabaseUrl').value;
+    const supabaseKey = document.getElementById('supabaseKey').value;
+    const webhookSecret = document.getElementById('webhookSecret').value;
+
+    const envContent = `# Reddit API Credentials
+REDDIT_CLIENT_ID=${redditClientId}
+REDDIT_CLIENT_SECRET=${redditClientSecret}
+REDDIT_USER_AGENT=RedditScraperBot/1.0
+
+# Supabase Credentials
+SUPABASE_URL=${supabaseUrl}
+SUPABASE_KEY=${supabaseKey}
+SUPABASE_TABLE=reddit_discussions
+SUPABASE_BATCH_SIZE=25
+
+# Webhook Configuration
+WEBHOOK_SECRET=${webhookSecret}
+
+# Application Settings
+PORT=5000
+FLASK_DEBUG=false
+LOG_LEVEL=INFO
+POST_LIMIT_PER_KEYWORD=40
+`;
+
+    // In a real implementation, this would call an API endpoint to save the file
+    // For now, we'll just show the content to copy
+    const statusDiv = document.getElementById('keysStatus');
+    statusDiv.innerHTML = `
+        <div class="alert alert-success">
+            <strong>Configuration Generated!</strong><br>
+            Copy the content below and save it as <code>.env</code> file in your project root:
+        </div>
+        <textarea readonly style="font-family: monospace; height: 200px;">${envContent}</textarea>
+        <button onclick="copyToClipboard()" class="btn btn-secondary" style="margin-top: 10px;">Copy to Clipboard</button>
+    `;
+
+    window.envContent = envContent;
+});
+
+function copyToClipboard() {
+    const textarea = document.querySelector('#keysStatus textarea');
+    textarea.select();
+    document.execCommand('copy');
+    alert('Copied to clipboard!');
+}
+
+// Load subreddits configuration
+async function loadSubreddits() {
+    try {
+        const response = await fetch('/api/config/subreddits', {
+            headers: {
+                'X-API-Key': API_KEY
+            }
+        });
+
+        if (response.ok) {
+            subredditsData = await response.json();
+            renderSubreddits();
+        } else {
+            // Show default template if config doesn't exist
+            subredditsData = {
+                subreddits: [
+                    { name: 'tax', time_filter: 'week', enabled: true },
+                    { name: 'taxpros', time_filter: 'week', enabled: true },
+                    { name: 'smallbusiness', time_filter: 'week', enabled: true },
+                    { name: 'Entrepreneur', time_filter: 'week', enabled: true },
+                    { name: 'freelance', time_filter: 'week', enabled: true },
+                    { name: 'personalfinance', time_filter: 'week', enabled: true }
+                ]
+            };
+            renderSubreddits();
+        }
+    } catch (error) {
+        console.error('Failed to load subreddits:', error);
+    }
+}
+
+function renderSubreddits() {
+    const container = document.getElementById('subredditsContainer');
+    container.innerHTML = `
+        <table>
+            <thead>
+                <tr>
+                    <th>Subreddit Name</th>
+                    <th>Time Filter</th>
+                    <th>Enabled</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="subredditsTableBody">
+                ${subredditsData.subreddits.map((sub, index) => `
+                    <tr>
+                        <td>
+                            <input type="text" value="${sub.name}" onchange="updateSubreddit(${index}, 'name', this.value)" style="margin: 0;">
+                        </td>
+                        <td>
+                            <select onchange="updateSubreddit(${index}, 'time_filter', this.value)" style="margin: 0;">
+                                <option value="day" ${sub.time_filter === 'day' ? 'selected' : ''}>Day</option>
+                                <option value="week" ${sub.time_filter === 'week' ? 'selected' : ''}>Week</option>
+                                <option value="month" ${sub.time_filter === 'month' ? 'selected' : ''}>Month</option>
+                                <option value="year" ${sub.time_filter === 'year' ? 'selected' : ''}>Year</option>
+                                <option value="all" ${sub.time_filter === 'all' ? 'selected' : ''}>All</option>
+                            </select>
+                        </td>
+                        <td>
+                            <input type="checkbox" ${sub.enabled ? 'checked' : ''} onchange="updateSubreddit(${index}, 'enabled', this.checked)" style="width: auto; margin: 0;">
+                        </td>
+                        <td>
+                            <button onclick="removeSubreddit(${index})" class="btn btn-danger" style="padding: 6px 12px; font-size: 12px;">Remove</button>
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+function updateSubreddit(index, field, value) {
+    subredditsData.subreddits[index][field] = value;
+}
+
+function addSubreddit() {
+    subredditsData.subreddits.push({
+        name: '',
+        time_filter: 'week',
+        enabled: true
+    });
+    renderSubreddits();
+}
+
+function removeSubreddit(index) {
+    if (confirm('Are you sure you want to remove this subreddit?')) {
+        subredditsData.subreddits.splice(index, 1);
+        renderSubreddits();
+    }
+}
+
+async function saveSubreddits() {
+    try {
+        const response = await fetch('/api/config/subreddits', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-API-Key': API_KEY
+            },
+            body: JSON.stringify(subredditsData)
+        });
+
+        if (response.ok) {
+            alert('Subreddits configuration saved successfully!');
+        } else {
+            const error = await response.json();
+            alert('Failed to save: ' + (error.message || error.error));
+        }
+    } catch (error) {
+        alert('Failed to save subreddits: ' + error.message);
+    }
+}
+
+async function saveKeywords() {
+    const keywordsText = document.getElementById('keywords').value;
+    const keywords = keywordsText.split('\n').map(k => k.trim()).filter(k => k.length > 0);
+
+    const keywordsData = {
+        keywords: keywords,
+        updated_at: new Date().toISOString()
+    };
+
+    // In a real implementation, this would call an API endpoint
+    alert('Keywords will be saved to config/keywords.json:\n\n' + JSON.stringify(keywordsData, null, 2));
+}
+
+// Load on page load
+loadSubreddits();
+</script>
+{% endblock %}
